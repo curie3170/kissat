@@ -44,8 +44,10 @@ static void kissat_load_decision_list(kissat *solver, const char *path) {
 
   unsigned idx;
   while (fscanf(f, "%u", &idx) == 1) {
-    if (idx == 0) continue;
-    idx--;
+    if (!idx || idx >= SIZE_STACK (solver->import)) continue;
+    struct import *entry = &PEEK_STACK (solver->import, idx);
+    if (!entry->imported || entry->eliminated) continue;
+    idx = IDX (entry->lit);
     if (idx >= (unsigned) solver->vars) continue;
     if (size == cap) {
       cap *= 2;
@@ -272,21 +274,30 @@ int kissat_search (kissat *solver) {
   int res = 0;
   if (solver->inconsistent)
     res = 20;
-  // ---- apply init-phase ONCE before lucky/preprocess ----
-   if (!solver->initphases_applied && solver->init_phase_path) {
-    const int n = solver->vars;
-    value *tmp = kissat_calloc (solver, n, sizeof(value));
-    if (read_init_phase_file_binary(solver, solver->init_phase_path, tmp, n)) {
-      kissat_load_initial_phases_binary(solver, tmp);
+  // Map original DIMACS variables while preserving the fork's other behavior.
+  if (!solver->initphases_applied && solver->init_phase_path) {
+    const unsigned n = solver->vars;
+    const unsigned external_n = SIZE_STACK (solver->import) ? SIZE_STACK (solver->import) - 1 : 0;
+    value *external_phases = kissat_calloc (solver, external_n, sizeof (value));
+    value *internal_phases = kissat_calloc (solver, n, sizeof (value));
+    if (read_init_phase_file_binary (solver, solver->init_phase_path, external_phases, external_n)) {
+      for (unsigned ext = 1; ext <= external_n; ext++) {
+        struct import *entry = &PEEK_STACK (solver->import, ext);
+        if (!entry->imported || entry->eliminated) continue;
+        const unsigned idx = IDX (entry->lit);
+        value phase = external_phases[ext - 1];
+        if (entry->lit & 1) phase = -phase;
+        internal_phases[idx] = phase;
+      }
+      kissat_load_initial_phases_binary (solver, internal_phases);
       solver->initphases_applied = true;
-
-      kissat_save_best_phases   (solver);
+      kissat_save_best_phases (solver);
       kissat_save_target_phases (solver);
-      kissat_set_option(solver, "phases", 1); // rephase
+      kissat_set_option(solver, "phases", 1); // retained verbatim from original fork
     }
-    kissat_free (solver, tmp, n * sizeof(value));
+    kissat_free (solver, external_phases, external_n * sizeof (value));
+    kissat_free (solver, internal_phases, n * sizeof (value));
   }
-  // -------------------------------------------------------
 
   // ---- Load decision phases ----
   if (solver->decision_path && !solver->decision_list) {
