@@ -197,6 +197,11 @@ int kissat_search (kissat *solver) {
         internal_phases[idx] = phase;
       }
       kissat_load_initial_phases_binary (solver, internal_phases);
+      // Also initialize saved phases once (not forced): focused mode decides
+      // with saved phases, so target/best alone are often overwritten unused.
+      for (unsigned idx = 0; idx < n; idx++)
+        if (internal_phases[idx])
+          solver->phases.saved[idx] = internal_phases[idx];
       solver->initphases_applied = true;
       kissat_save_best_phases (solver);
       kissat_save_target_phases (solver);
